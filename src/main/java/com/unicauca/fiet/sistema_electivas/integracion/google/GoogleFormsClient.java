@@ -2,11 +2,11 @@ package com.unicauca.fiet.sistema_electivas.integracion.google;
 
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.api.client.googleapis.json.GoogleJsonResponseException;
 import com.google.api.services.forms.v1.Forms;
 import com.google.api.services.forms.v1.model.*;
-import com.google.api.client.auth.oauth2.Credential;
 
+
+import com.google.auth.oauth2.GoogleCredentials;
 import com.unicauca.fiet.sistema_electivas.common.exception.GoogleFormsException;
 import com.unicauca.fiet.sistema_electivas.electiva.model.Electiva;
 import com.unicauca.fiet.sistema_electivas.periodo_academico.model.PeriodoAcademico;
@@ -47,9 +47,10 @@ import java.net.URL;
 public class GoogleFormsClient {
     /** Cliente oficial de la API de Google Forms, inyectado mediante configuración de seguridad OAuth. */
     private final Forms formsService;
-    private final Credential googleCredential;
+    private final GoogleCredentials serviceAccountCredential;
 
-    private final String appsScriptUrl = "https://script.googleapis.com/v1/scripts/AKfycbwRxkD8ipBGCZCk7_DJ8u12w6avpESkjHTUhOB4ybhSywTfQTShsTBjrVibxiHoVJ06jA:run";
+
+    private final String appsScriptUrl = "https://script.google.com/macros/s/AKfycbxHLdermCV3_MKZKSJ6g5j_55o8-D11lj0vR05tTZf80I_qCDrzLE70kk3eneSt4TUb0w/exec";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     // --------------------------------------------------------
@@ -159,100 +160,60 @@ public class GoogleFormsClient {
         return mapa;
     }
 
-    /**
-     * Extrae el valor de texto asociado a una pregunta específica dentro de las respuestas del formulario.
-     *
-     * @param answers Mapa de respuestas del formulario (clave-pregunta, valor-respuesta).
-     * @param key     Texto de la pregunta que se desea buscar.
-     * @return Valor de texto de la respuesta, o {@code null} si no se encuentra.
-     */
-    private String extraerValor(Map<String, Answer> answers, String key) {
-        Object obj = answers.values().stream()
-                .filter(a -> ((Map<?, ?>) a).containsValue(key))
-                .findFirst()
-                .orElse(null);
-        return obj != null ? ((Map<?, ?>) obj).get("textAnswers").toString() : null;
-    }
-
     public Map<String, Object> generarFormulario(
             PeriodoAcademico periodo,
             List<Programa> programas,
             Map<Long, List<Electiva>> electivasPorPrograma
     ) {
         try {
-            // Convertir electivasPorPrograma a Map<String, List<String>>
-            Map<String, List<String>> electivasMap = new HashMap<>();
+            Map<Long, List<String>> electivasMap = new HashMap<>();
             for (var entry : electivasPorPrograma.entrySet()) {
                 electivasMap.put(
-                        entry.getKey().toString(),
+                        entry.getKey(),
                         entry.getValue().stream().map(Electiva::getNombre).toList()
                 );
             }
 
-            // Crear JSON para Apps Script
+            // JSON correcto para WebApp
             Map<String, Object> payload = Map.of(
-                    "function", "generarFormulario",
-                    "parameters", List.of(
-                            Map.of(
-                                    "periodo", periodo.getSemestre(),
-                                    "programas", programas.stream().map(p -> Map.of(
-                                            "id", p.getId(),
-                                            "nombre", p.getNombre(),
-                                            "opciones", periodo.getOpcionesPorPrograma().get(p.getId())
-                                    )).toList(),
-                                    "electivas", electivasMap
-                            )
-                    )
+                    "periodo", periodo.getSemestre(),
+                    "programas", programas.stream().map(p -> Map.of(
+                            "id", p.getId(),
+                            "nombre", p.getNombre(),
+                            "opciones", periodo.getOpcionesPorPrograma().get(p.getId())
+                    )).toList(),
+                    "electivas", electivasMap
             );
-
-
-            String token = googleCredential.getAccessToken();
 
             HttpURLConnection con = (HttpURLConnection) new URL(appsScriptUrl).openConnection();
             con.setRequestMethod("POST");
             con.setDoOutput(true);
             con.setRequestProperty("Content-Type", "application/json");
-            con.setRequestProperty("Authorization", "Bearer " + token);
 
-
-            // Escribir JSON
             try (OutputStream os = con.getOutputStream()) {
                 os.write(objectMapper.writeValueAsBytes(payload));
             }
 
             int status = con.getResponseCode();
 
-            // Si Apps Script devolvió error 4xx o 5xx → leer el error
             if (status >= 400) {
                 String errorBody = new BufferedReader(new InputStreamReader(con.getErrorStream()))
                         .lines().collect(Collectors.joining());
-
-                System.err.println("ERROR HTTP " + status);
-                System.err.println("CUERPO DEVUELTO POR APPS SCRIPT:");
-                System.err.println(errorBody);
-
                 throw new RuntimeException("Error HTTP " + status + ": " + errorBody);
             }
 
-            // Leer respuesta OK
             String response = new BufferedReader(new InputStreamReader(con.getInputStream()))
                     .lines().collect(Collectors.joining());
 
-            Map<String, Object> root = objectMapper.readValue(response, Map.class);
+            System.out.println("🔵 RESPUESTA DE APPS SCRIPT: " + response);
+            Map<String, Object> result = objectMapper.readValue(response, Map.class);
 
-            Map<String, Object> resp = (Map<String, Object>) root.get("response");
+            System.out.println("🟢 MAP COMPLETO RECIBIDO: " + result);
 
-            if (resp == null || resp.get("result") == null) {
-                throw new RuntimeException("Apps Script no devolvió 'response.result'. Respuesta cruda: " + response);
-            }
-
-            return (Map<String, Object>) resp.get("result");
-
+            return result;
         } catch (Exception e) {
-            System.err.println("EXCEPCIÓN COMPLETA EN generarFormulario():");
-            e.printStackTrace(); // stacktrace detallado
-
-            throw new RuntimeException("Error llamando a Apps Script", e);
+            e.printStackTrace();
+            throw new RuntimeException("Error llamando a la WebApp de Google Apps Script", e);
         }
     }
 
@@ -295,86 +256,7 @@ public class GoogleFormsClient {
             throw new GoogleFormsException("Error al comunicarse con Google Forms: " + e.getMessage(), e);
         }
     }
-    // --------------------------------------------------------
-    // MÉTODOS AUXILIARES
-    // --------------------------------------------------------
-    // Método helper para preguntas de texto
-    private Item campoTexto(String label) {
-        return new Item()
-                .setTitle(label)
-                .setQuestionItem(new QuestionItem()
-                        .setQuestion(new Question()
-                                .setRequired(true)
-                                .setTextQuestion(new TextQuestion().setParagraph(false))
-                        )
-                );
-    }
 
-    // Método helper para preguntas tipo combo (drop-down)
-    private Item campoCombo(String label, List<String> opciones, boolean obligatorio) {
-        List<Option> options = opciones.stream().map(op -> new Option().setValue(op)).toList();
-        return new Item()
-                .setTitle(label)
-                .setQuestionItem(new QuestionItem()
-                        .setQuestion(new Question()
-                                .setRequired(obligatorio)
-                                .setChoiceQuestion(new ChoiceQuestion()
-                                        .setType("DROP_DOWN")
-                                        .setOptions(options)
-                                )
-                        )
-                );
-    }
 
-    private Item campoComboProgramaConSaltos(List<Programa> programas) {
-        List<Option> opciones = new ArrayList<>();
-        for (Programa p : programas) {
-            opciones.add(new Option().setValue(p.getNombre())); // saltos se agregan luego
-        }
-
-        return new Item()
-                .setTitle("Programa académico")
-                .setQuestionItem(new QuestionItem()
-                        .setQuestion(new Question()
-                                .setRequired(true)
-                                .setChoiceQuestion(new ChoiceQuestion()
-                                        .setType("DROP_DOWN")
-                                        .setOptions(opciones)
-                                )
-                        )
-                );
-    }
-
-    private List<Request> crearSaltosDePrograma(List<Programa> programas, Map<Long, String> seccionPorPrograma, String programaItemId, int indicePrograma) {
-        List<Request> requests = new ArrayList<>();
-
-        List<Option> opcionesActualizadas = new ArrayList<>();
-        for (Programa p : programas) {
-            opcionesActualizadas.add(
-                    new Option()
-                            .setValue(p.getNombre())
-                            .setGoToSectionId(seccionPorPrograma.get(p.getId()))
-            );
-        }
-
-        requests.add(new Request().setUpdateItem(
-                new UpdateItemRequest()
-                        .setItem(new Item()
-                                .setItemId(programaItemId) // <- indicamos qué item actualizar
-                                .setQuestionItem(new QuestionItem()
-                                        .setQuestion(new Question()
-                                                .setChoiceQuestion(new ChoiceQuestion()
-                                                        .setType("DROP_DOWN")
-                                                        .setOptions(opcionesActualizadas)
-                                                )
-                                        )
-                                )
-                        )
-                        .setLocation(new Location().setIndex(indicePrograma)) // ← REQUERIDO
-                        .setUpdateMask("questionItem.question.choiceQuestion.options")
-        ));
-
-        return requests;
-    }
 
 }
