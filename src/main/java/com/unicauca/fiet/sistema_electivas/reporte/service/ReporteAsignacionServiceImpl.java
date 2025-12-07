@@ -423,7 +423,7 @@ public class ReporteAsignacionServiceImpl implements ReporteAsignacionService {
         // 5. Crear una hoja por departamento
         for (DepartamentoReporteDTO dep : departamentos) {
 
-            String nombreHoja = "Publicación " + dep.getNombre();
+            String nombreHoja = dep.getNombre();
             if (nombreHoja.length() > 31) {
                 nombreHoja = nombreHoja.substring(0, 31);
             }

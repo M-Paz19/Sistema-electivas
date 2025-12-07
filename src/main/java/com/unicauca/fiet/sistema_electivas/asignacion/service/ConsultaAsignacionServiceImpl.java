@@ -358,23 +358,46 @@ public class ConsultaAsignacionServiceImpl implements ConsultaAsignacionService 
         datosOrdenados.addAll(asignados);
         datosOrdenados.addAll(listaEspera);
 
-        // 6. Convertir a DTO con numeración
-        AtomicInteger contador = new AtomicInteger(1);
+        // 6. Convertir a DTO con numeración separada
+        AtomicInteger contadorAsignados = new AtomicInteger(1);   // 1–18
+        AtomicInteger contadorListaEspera = new AtomicInteger(19); // desde 19
 
-        return datosOrdenados.stream()
-                .map(d -> {
-                    AsignacionElectiva a = asignaciones.stream()
-                            .filter(x -> x.getEstudianteCodigo().equals(d.getCodigoEstudiante()))
-                            .findFirst()
-                            .orElse(null);
+        List<EstudianteAsignacionDTO> dtos = new ArrayList<>();
 
-                    return ReporteAsignacionMapper.toEstudianteDTO(
+        // Primero asignados (ya están ordenados)
+        for (DatosAcademico d : asignados) {
+            AsignacionElectiva a = asignaciones.stream()
+                    .filter(x -> x.getEstudianteCodigo().equals(d.getCodigoEstudiante()))
+                    .findFirst()
+                    .orElse(null);
+
+            dtos.add(
+                    ReporteAsignacionMapper.toEstudianteDTO(
                             d,
                             a.getEstadoAsignacion(),
-                            contador.getAndIncrement()
-                    );
-                })
-                .collect(Collectors.toList());
+                            contadorAsignados.getAndIncrement()
+                    )
+            );
+        }
+
+        // Luego lista de espera (ya está ordenada)
+        for (DatosAcademico d : listaEspera) {
+            AsignacionElectiva a = asignaciones.stream()
+                    .filter(x -> x.getEstudianteCodigo().equals(d.getCodigoEstudiante()))
+                    .findFirst()
+                    .orElse(null);
+
+            dtos.add(
+                    ReporteAsignacionMapper.toEstudianteDTO(
+                            d,
+                            a.getEstadoAsignacion(),
+                            contadorListaEspera.getAndIncrement()
+                    )
+            );
+        }
+
+        return dtos;
+
     }
 
 
