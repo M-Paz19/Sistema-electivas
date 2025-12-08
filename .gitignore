@@ -34,5 +34,6 @@ build/
 
 # Ignorar credenciales privadas de Google
 src/main/resources/client_secret_*.json
+src/main/resources/brave-tea-*.json
 # Tokens OAuth guardados
 /storage/tokens/
