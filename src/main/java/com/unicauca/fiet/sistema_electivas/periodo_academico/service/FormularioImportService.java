@@ -44,15 +44,16 @@ public class FormularioImportService {
             CargaArchivo archivo) {
 
         List<RespuestasFormulario> entidades = new ArrayList<>();
+        int i=2;
         for (Map<String, String> datos : datosCrudos) {
+
             String codigoEst = datos.get("Código del estudiante");
-
-
 
             Instant finalFechaRespuesta = parsearFechaFlexible(datos.get("timestampRespuesta"));
 
-
             RespuestasFormulario r = new RespuestasFormulario();
+            String fila = datos.get("__fila__"); // puede ser null si viene del API
+            String filaTexto = (fila != null) ? (" en fila " + fila) : "";
             r.setPeriodo(periodo);
             r.setArchivoCargado(archivo);
             r.setCodigoEstudiante(codigoEst);
@@ -61,29 +62,52 @@ public class FormularioImportService {
             r.setApellidosEstudiante(datos.get("Apellidos"));
             r.setTimestampRespuesta(finalFechaRespuesta);
 
+            // ---------- VALIDAR PROGRAMA ----------
             String progTexto = datos.get("Programa académico");
-            programaRepository.findByNombreIgnoreCase(progTexto).ifPresent(r::setPrograma);
+            var programaOpt = programaRepository.findByNombreIgnoreCase(progTexto);
+
+            if (progTexto != null && !progTexto.isBlank() && programaOpt.isEmpty()) {
+                throw new BusinessException(
+                        "El programa académico '" + progTexto + "' no existe" + filaTexto + "."
+                );
+            }
+
+            programaOpt.ifPresent(r::setPrograma);
             r.setEstado(EstadoRespuestaFormulario.SIN_PROCESAR);
 
             respuestaRepository.save(r);
+            List<String> clavesElectivas = datos.keySet().stream()
+                    .filter(k -> k.toLowerCase().startsWith("electiva opción"))
+                    .sorted(Comparator.comparing(k -> extraerNumeroOpcion(k)))
+                    .toList();
 
             short num = 1;
-            for (String key : datos.keySet()) {
-                if (key.toLowerCase().startsWith("electiva opción")) {
-                    String electivaTexto = datos.get(key);
-                    if (electivaTexto == null || electivaTexto.isBlank()) continue;
+            for (String key : clavesElectivas) {
+                String electivaTexto = datos.get(key);
 
-                    RespuestaOpcion op = new RespuestaOpcion();
-                    op.setRespuesta(r);
-                    op.setOpcionNum((int) num++);
-                    ofertaRepository.findByElectivaNombreIgnoreCaseAndPeriodo(electivaTexto, periodo)
-                            .ifPresent(op::setOferta);
-                    opcionRepository.save(op);
+                if (electivaTexto == null || electivaTexto.isBlank()) {
+                    num++;
+                    continue;
                 }
-            }
-            entidades.add(r);
-        }
 
+                var oferta = ofertaRepository
+                        .findByElectivaNombreIgnoreCaseAndPeriodo(electivaTexto, periodo)
+                        .orElseThrow(() ->
+                                new BusinessException(
+                                        "La electiva '" + electivaTexto + "' no existe para este período" + filaTexto + "."
+                                ));
+
+                RespuestaOpcion op = new RespuestaOpcion();
+                op.setRespuesta(r);
+                op.setOpcionNum((int) num++);
+                op.setOferta(oferta);
+
+                opcionRepository.save(op);
+            }
+
+            entidades.add(r);
+            i++;
+        }
         return entidades;
     }
 
@@ -155,6 +179,7 @@ public class FormularioImportService {
                 }
                 if (filaVacia) continue;
                 Map<String, String> datos = new LinkedHashMap<>();
+                datos.put("__fila__", String.valueOf(i + 1)); // fila real del Excel
                 datos.put("timestampRespuesta", getCellString(row, headerIndex.get("marca temporal"), formatter));
                 datos.put("Correo institucional", getCellString(row, headerIndex.get("correo institucional"), formatter));
                 datos.put("Código del estudiante", getCellString(row, headerIndex.get("código del estudiante"), formatter));
